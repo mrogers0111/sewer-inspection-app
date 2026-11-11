@@ -2,6 +2,7 @@ import { ClipboardList, Waves } from "lucide-react";
 import type { ReactNode } from "react";
 import { directions, type Jetting, type Manhole, type ManholeRecord, type Segment, type SegmentRecord } from "@/domain";
 import { useQuery } from "@/lib/api";
+import { formatCoordinates } from "@/lib/coordinates";
 import { useNavigation } from "@/lib/navigation";
 import { fields, useEditor } from "./editor";
 import { EditActions, ListPanel } from "./lists";
@@ -36,8 +37,7 @@ export function AssetPage({ path, projectPath, kind }: { path: string; projectPa
           <h2 className="mb-4 font-semibold">{kind === "segments" ? "Segment details" : "Manhole details"}</h2>
           <dl className="grid gap-4 sm:grid-cols-2">
             {"number" in row ? <>
-              <Detail label="Start coordinates">{row.startingLongitudeLatitude || "—"}</Detail>
-              <Detail label="End coordinates">{row.endingLongitudeLatitude || "—"}</Detail>
+              <Detail label="Coordinates" className="sm:col-span-2">{formatCoordinates(row.coordinates) || "—"}</Detail>
               {row.notes && <Detail label="Notes" className="sm:col-span-2">{row.notes}</Detail>}
             </> : <Detail label="Inspected">{displayDate(row.inspectedDate)}</Detail>}
           </dl>

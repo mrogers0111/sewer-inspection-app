@@ -100,8 +100,8 @@ function AssetList({ path, kind }: { path: string; kind: AssetKind }) {
       columns={[
         { name: segment ? "Segment number" : "Manhole identifier", cell: (row) => <RowLink href={`${base}/${row.id}`}>{name(row)}</RowLink> },
         { name: "Status", cell: (row) => <StatusBadge value={row.inspectionStatusType} /> },
-        { name: segment ? "Start coordinates" : "Inspected", cell: (row) => <span className="whitespace-nowrap text-muted-foreground">
-          {"number" in row ? row.startingLongitudeLatitude || "—" : displayDate(row.inspectedDate)}
+        { name: segment ? "Coordinates" : "Inspected", cell: (row) => <span className="whitespace-nowrap text-muted-foreground">
+          {"number" in row ? `${row.coordinates.length} ${row.coordinates.length === 1 ? "point" : "points"}` : displayDate(row.inspectedDate)}
         </span> },
       ]}
       actions={(row) => <EditActions label={`${label} ${name(row)}`}

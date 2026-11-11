@@ -4,7 +4,7 @@ export const directions = ["Upstream", "Downstream"] as const;
 export type Project = { id: number; organizationId: string; number: string; name: string };
 export type Segment = {
   id: number; projectId: number; number: string; inspectionStatusType: number;
-  notes: string; startingLongitudeLatitude: string; endingLongitudeLatitude: string;
+  notes: string; coordinates: number[][];
 };
 export type Manhole = {
   id: number; projectId: number; manholeId: string; inspectionStatusType: number; inspectedDate: string;

@@ -1,9 +1,9 @@
-import type { SQL } from "bun";
+import type { Db } from "mongodb";
 import { authRequest, session } from "./auth";
 import { HttpError, json, notFound } from "./http";
 import { organizationsRequest } from "./resources";
 
-export function createApi(db: SQL, options: { secure?: boolean; origin?: string } = {}) {
+export function createApi(db: Db, options: { secure?: boolean; origin?: string } = {}) {
   const { secure = false, origin } = options;
 
   return async function api(request: Request) {
@@ -22,7 +22,7 @@ export function createApi(db: SQL, options: { secure?: boolean; origin?: string 
     } catch (error) {
       if (error instanceof HttpError) return json({ message: error.message, fields: error.fields }, error.status);
       if (error && typeof error === "object") {
-        if (("errno" in error && error.errno === 1062) || ("code" in error && error.code === "ER_DUP_ENTRY")) {
+        if ("code" in error && error.code === 11000) {
           return json({ message: "A record with that email or identifier already exists." }, 409);
         }
       }

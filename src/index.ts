@@ -1,15 +1,12 @@
-import { serve, SQL } from "bun";
+import { serve } from "bun";
 import index from "./index.html";
 import { createApi } from "./server/api";
-
-const databaseUrl = Bun.env.DATABASE_URL;
-if (!databaseUrl || !/^(mysql|mysql2|mariadb):\/\//.test(databaseUrl)) {
-  throw new Error("Set DATABASE_URL to a MariaDB connection URL. See README.md.");
-}
+import { connectDatabase, initializeDatabase } from "./server/database";
 
 const production = Bun.env.NODE_ENV === "production";
 const publicOrigin = Bun.env.PUBLIC_ORIGIN ? new URL(Bun.env.PUBLIC_ORIGIN).origin : undefined;
-const db = new SQL(databaseUrl);
+const { client, db } = await connectDatabase();
+await initializeDatabase(db);
 const api = createApi(db, { secure: production, origin: publicOrigin });
 
 const server = serve({
@@ -21,3 +18,10 @@ const server = serve({
 });
 
 console.log(`Sewer Inspection is running at ${server.url}`);
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, async () => {
+    await server.stop(true);
+    await client.close();
+  });
+}

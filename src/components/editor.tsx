@@ -1,10 +1,11 @@
 import { useId, useState, type FormEvent } from "react";
 import { directions, statuses } from "@/domain";
 import { api, ApiError } from "@/lib/api";
+import { coordinateError, formatCoordinates, parseCoordinates } from "@/lib/coordinates";
 import { ErrorMessage } from "./shared";
 import { Button, Input, Modal, Select, Textarea } from "./ui/primitives";
 
-type Field = { key: string; label: string; required?: boolean; max?: number; type?: "date" | "decimal" | "notes"; options?: readonly string[]; placeholder?: string };
+type Field = { key: string; label: string; required?: boolean; max?: number; type?: "date" | "decimal" | "notes" | "coordinates"; options?: readonly string[]; placeholder?: string };
 
 const status = { key: "inspectionStatusType", label: "Inspection status", options: statuses };
 const notes: Field = { key: "notes", label: "Notes", type: "notes" };
@@ -18,8 +19,7 @@ export const fields = {
   segment: [
     { key: "number", label: "Segment number", max: 100, required: true },
     status,
-    { key: "startingLongitudeLatitude", label: "Start coordinates", max: 128, placeholder: "Longitude, latitude" },
-    { key: "endingLongitudeLatitude", label: "End coordinates", max: 128, placeholder: "Longitude, latitude" },
+    { key: "coordinates", label: "Coordinates (longitude, latitude; one pair per line)", type: "coordinates", placeholder: "-87.61, 41.90\n-87.64, 41.92" },
     notes,
   ],
   manhole: [
@@ -76,8 +76,15 @@ function Editor({ action, onClose }: { action: Action; onClose: () => void }) {
         await api(action.path, { method: "DELETE" });
       } else {
         const form = new FormData(event.currentTarget);
-        const data = Object.fromEntries(action.fields.map(({ key, options }) =>
-          [key, options ? Number(form.get(key)) : String(form.get(key) ?? "")]));
+        const data = Object.fromEntries(action.fields.map(({ key, options, type }) => {
+          const text = String(form.get(key) ?? "");
+          if (type === "coordinates") {
+            const coordinates = parseCoordinates(text);
+            if (!coordinates) throw new ApiError(400, "Check the highlighted fields.", { [key]: coordinateError });
+            return [key, coordinates];
+          }
+          return [key, options ? Number(text) : text];
+        }));
         await api(action.path, { method: action.initial ? "PATCH" : "POST", data });
       }
       action.onSaved();
@@ -94,7 +101,9 @@ function Editor({ action, onClose }: { action: Action; onClose: () => void }) {
       {action.type === "edit" && action.fields.map((field) => {
         const id = prefix + field.key;
         const errorMessage = error?.fields[field.key];
-        const value = String(action.initial?.[field.key] ?? (field.options ? 0 : field.type === "date" ? localNow() : ""));
+        const initial = action.initial?.[field.key];
+        const value = field.type === "coordinates" ? formatCoordinates((initial as number[][] | undefined) ?? [])
+          : String(initial ?? (field.options ? 0 : field.type === "date" ? localNow() : ""));
         const props = {
           id, name: field.key, defaultValue: value, disabled: busy, required: field.required,
           "aria-invalid": !!errorMessage, "aria-describedby": errorMessage ? id + "-error" : undefined,
@@ -102,7 +111,7 @@ function Editor({ action, onClose }: { action: Action; onClose: () => void }) {
         return <div key={field.key} className="grid gap-1.5">
           <label htmlFor={id} className="text-sm font-semibold">{field.label}{field.required && <span aria-hidden> *</span>}</label>
           {field.options ? <Select {...props}>{field.options.map((label, index) => <option key={label} value={index}>{label}</option>)}</Select>
-            : field.type === "notes" ? <Textarea {...props} />
+            : field.type === "notes" || field.type === "coordinates" ? <Textarea {...props} placeholder={field.placeholder} />
             : <Input {...props} type={field.type === "date" ? "datetime-local" : "text"}
                 step={field.type === "date" ? 1 : undefined}
                 inputMode={field.type === "decimal" ? "decimal" : undefined}

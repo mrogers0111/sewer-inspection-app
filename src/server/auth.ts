@@ -1,4 +1,5 @@
-import type { SQL } from "bun";
+import type { Db } from "mongodb";
+import { collation, type Row } from "./database";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { User } from "../domain";
 import { empty, HttpError, json, methodNotAllowed, notFound, readObject } from "./http";
@@ -20,24 +21,16 @@ export function sessionCookie(response: Response, token: string, secure: boolean
   return response;
 }
 
-export async function session(db: SQL, request: Request) {
+export async function session(db: Db, request: Request) {
   const token = sessionToken(request);
   if (!token) throw new HttpError(401, "Sign in to continue.");
-  const user = await db.begin(async (transaction) => {
-    const [user] = await transaction<User[]>`
-      SELECT CAST(u.Id AS CHAR) AS id, u.Email AS email
-      FROM BunSessions s JOIN Users u ON u.Id = s.UserId
-      WHERE s.TokenHash = ${token} AND s.ExpiresAt > UTC_TIMESTAMP()
-      FOR UPDATE
-    `;
-    if (user) {
-      await transaction`
-        UPDATE BunSessions SET ExpiresAt = TIMESTAMPADD(SECOND, ${sessionSeconds}, UTC_TIMESTAMP())
-        WHERE TokenHash = ${token}
-      `;
-    }
-    return user;
-  });
+  const active = await db.collection<Row>("BunSessions").findOneAndUpdate(
+    { _id: token, ExpiresAt: { $gt: new Date() } },
+    { $set: { ExpiresAt: new Date(Date.now() + sessionSeconds * 1000) } },
+    { returnDocument: "after" },
+  );
+  const account = active && await db.collection<Row>("Users").findOne({ _id: active.UserId });
+  const user: User | null = account ? { id: String(account._id), email: account.Email } : null;
   if (!user) throw new HttpError(401, "Your session has expired. Sign in again.");
   return { user, refresh(response: Response, secure: boolean) {
     return sessionCookie(response, new Bun.CookieMap(request.headers.get("Cookie") ?? "").get(cookieName)!, secure);
@@ -77,27 +70,34 @@ async function credentials(request: Request, registering: boolean) {
   return { email: String(values.email), password: String(values.password) };
 }
 
-async function register(db: SQL, request: Request) {
+async function register(db: Db, request: Request) {
   const { email, password } = await credentials(request, true);
   const hash = await Bun.password.hash(password, "argon2id");
   const userId = crypto.randomUUID();
   const organizationId = crypto.randomUUID();
-  await db.begin(async (transaction) => {
-    await transaction`INSERT INTO Users (Id, Email, Password) VALUES (${userId}, ${email}, ${hash})`;
-    await transaction`INSERT INTO Organizations (Id, Name) VALUES (${organizationId}, ${email + organizationSuffix})`;
-    await transaction`INSERT INTO UserOrganizations (UserId, OrganizationId) VALUES (${userId}, ${organizationId})`;
-  });
+  // Keep the account inactive until its organization and membership are ready.
+  // Compensating cleanup also works with a standalone development MongoDB.
+  try {
+    await db.collection<Row>("Users").insertOne({ _id: userId, Email: email, Password: hash, Active: false });
+    await db.collection<Row>("Organizations").insertOne({ _id: organizationId, Name: email + organizationSuffix });
+    await db.collection("UserOrganizations").insertOne({ UserId: userId, OrganizationId: organizationId });
+    await db.collection<Row>("Users").updateOne({ _id: userId }, { $set: { Active: true } });
+  } catch (error) {
+    await db.collection("UserOrganizations").deleteMany({ UserId: userId });
+    await db.collection<Row>("Organizations").deleteOne({ _id: organizationId });
+    await db.collection<Row>("Users").deleteOne({ _id: userId });
+    throw error;
+  }
   return json({ message: "Account created. You can now sign in." }, 201);
 }
 
 // Keep the verification cost similar for unknown and known accounts.
 let dummyHash: Promise<string> | undefined;
 
-async function login(db: SQL, request: Request, secure: boolean) {
+async function login(db: Db, request: Request, secure: boolean) {
   const { email, password } = await credentials(request, false);
-  const [user] = await db<(User & { hash: string })[]>`
-    SELECT CAST(Id AS CHAR) AS id, Email AS email, Password AS hash FROM Users WHERE Email = ${email}
-  `;
+  const account = await db.collection<Row>("Users").findOne({ Email: email, Active: { $ne: false } }, { collation });
+  const user = account ? { id: String(account._id), email: account.Email as string, hash: account.Password as string } : null;
   const invalid = () => new HttpError(401, "Email or password is incorrect.");
   const legacy = user && /^[a-f0-9]{64}$/i.test(user.hash);
   let replacement: string | undefined;
@@ -112,23 +112,18 @@ async function login(db: SQL, request: Request, secure: boolean) {
 
   const token = randomBytes(32).toString("hex");
   const previousToken = sessionToken(request);
-  await db.begin(async (transaction) => {
-    if (replacement) {
-      await transaction`
-        UPDATE Users SET Password = ${replacement} WHERE Id = ${user.id} AND Password = ${user.hash}
-      `;
-    }
-    if (previousToken) await transaction`DELETE FROM BunSessions WHERE TokenHash = ${previousToken}`;
-    await transaction`DELETE FROM BunSessions WHERE ExpiresAt <= UTC_TIMESTAMP() ORDER BY ExpiresAt LIMIT 100`;
-    await transaction`
-      INSERT INTO BunSessions (TokenHash, UserId, ExpiresAt)
-      VALUES (${sha256(token)}, ${user.id}, TIMESTAMPADD(SECOND, ${sessionSeconds}, UTC_TIMESTAMP()))
-    `;
+  if (!user) throw invalid();
+  if (replacement) {
+    await db.collection<Row>("Users").updateOne({ _id: user.id, Password: user.hash }, { $set: { Password: replacement } });
+  }
+  if (previousToken) await db.collection<Row>("BunSessions").deleteOne({ _id: previousToken });
+  await db.collection<Row>("BunSessions").insertOne({
+    _id: sha256(token), UserId: user.id, ExpiresAt: new Date(Date.now() + sessionSeconds * 1000),
   });
   return sessionCookie(json({ id: user.id, email: user.email }), token, secure);
 }
 
-export async function authRequest(db: SQL, request: Request, action: string, secure: boolean) {
+export async function authRequest(db: Db, request: Request, action: string, secure: boolean) {
   if (action === "session") {
     if (request.method !== "GET") return methodNotAllowed(["GET"]);
     const active = await session(db, request);
@@ -140,6 +135,6 @@ export async function authRequest(db: SQL, request: Request, action: string, sec
   if (action === "login") return login(db, request, secure);
 
   const token = sessionToken(request);
-  if (token) await db`DELETE FROM BunSessions WHERE TokenHash = ${token}`;
+  if (token) await db.collection<Row>("BunSessions").deleteOne({ _id: token });
   return sessionCookie(empty(), "", secure, 0);
 }

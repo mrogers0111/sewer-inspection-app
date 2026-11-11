@@ -1,7 +1,8 @@
 import { directions, statuses } from "../domain";
 import { HttpError } from "./http";
+import { coordinateError, isCoordinates } from "../lib/coordinates";
 
-type Value = string | number;
+type Value = string | number | number[][];
 type Rule = (value: unknown) => Value | undefined;
 
 export function string(max: number, options: { trim?: boolean; required?: boolean } = {}): Rule {
@@ -33,9 +34,9 @@ type Fields = Record<string, Field>;
 const requiredText = (column: string, max: number): Field => ({
   column, parse: string(max, { trim: true, required: true }), error: `Enter 1 to ${max} characters.`,
 });
-const coordinate = (column: string): Field => ({
-  column, parse: string(128), error: "Enter up to 128 characters.",
-});
+const coordinates: Field = {
+  column: "Coordinates", parse: value => isCoordinates(value) ? value : undefined, error: coordinateError,
+};
 const status: Field = {
   column: "InspectionStatusType", parse: enumeration(statuses.length), error: "Select an inspection status.",
 };
@@ -63,8 +64,7 @@ export const projects: Resource = {
       path: "segments", table: "Segments", parent: "ProjectId", parentKey: "projectId",
       fields: {
         number: requiredText("Number", 100), inspectionStatusType: status, notes,
-        startingLongitudeLatitude: coordinate("StartingLongitudeLatitude"),
-        endingLongitudeLatitude: coordinate("EndingLongitudeLatitude"),
+        coordinates,
       },
       children: [
         {
