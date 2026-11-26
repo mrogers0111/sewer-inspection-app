@@ -1,5 +1,3 @@
-import { useEffect, useState } from "react";
-
 export class ApiError extends Error {
   constructor(public status: number, message: string, public fields: Record<string, string> = {}) {
     super(message);
@@ -28,24 +26,7 @@ export async function api<T>(path: string, options: {
   if (response.status === 401 && !authForm && path !== "/auth/session" && !signal?.aborted) {
     window.dispatchEvent(new Event("session-expired"));
   }
-  throw new ApiError(response.status, body.message ?? "The request could not be completed.", body.fields);
-}
-
-type Query<T> = { path: string; version: number; data?: T; error?: string };
-
-export function useQuery<T>(path: string) {
-  const [version, setVersion] = useState(0);
-  const [result, setResult] = useState<Query<T>>();
-  useEffect(() => {
-    const controller = new AbortController();
-    api<T>(path, { signal: controller.signal }).then(
-      (data) => { if (!controller.signal.aborted) setResult({ path, version, data }); },
-      (error: Error) => { if (!controller.signal.aborted) setResult({ path, version, error: error.message }); },
-    );
-    return () => controller.abort();
-  }, [path, version]);
-
-  const current = result?.path === path ? result : undefined;
-  return { data: current?.data, error: current?.version === version ? current.error : undefined,
-    loading: current?.version !== version, reload: () => setVersion((value) => value + 1) };
+  const fields = body.fields ?? (body.errors ? Object.fromEntries(Object.entries(body.errors).map(([key, value]) =>
+    [key.charAt(0).toLowerCase() + key.slice(1), Array.isArray(value) ? value.join(" ") : String(value)])) : undefined);
+  throw new ApiError(response.status, body.message ?? body.detail ?? body.title ?? "The request could not be completed.", fields);
 }

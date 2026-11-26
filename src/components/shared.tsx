@@ -1,6 +1,6 @@
 import { ArrowLeft, CircleAlert, Droplets, LoaderCircle, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { statuses } from "@/domain";
+import { statuses } from "@/models";
 import { Badge, Button } from "./ui/primitives";
 import { Link } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
@@ -66,6 +66,6 @@ export function PageHeading({ title, detail, actions }: { title: string; detail?
   </div>;
 }
 
-export function displayDate(value: string) {
-  return value.replace("T", " ");
+export function displayDate(value: string | null | undefined) {
+  return value ? value.replace("T", " ") : "—";
 }
